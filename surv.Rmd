@@ -1,0 +1,480 @@
+---
+title: "Survival Analysis in R"
+author: "Md. Mostakim"
+date: "`r Sys.Date()`"
+output:
+  pdf_document: default
+  html_document:
+    df_print: paged
+---
+
+# Introducing the GBSG2 dataset
+
+```{r, warning=FALSE, message=FALSE}
+library(TH.data)
+help("GBSG2", package = "TH.data")
+data("GBSG2", package = "TH.data")
+summary(GBSG2)
+```
+
+## digging into the GBSG2 dataset 1
+
+```{r}
+num_cens <- table(GBSG2$cens)
+num_cens
+barplot(num_cens)
+```
+
+## Using the Surv() function for GBSG2
+
+```{r}
+library(survival)
+sobj <- Surv(GBSG2$time, GBSG2$cens)
+sobj[1:10]
+summary(sobj)
+str(sobj)
+```
+
+# The UnempDur dataset
+
+```{r, warning=FALSE, message=FALSE}
+library(Ecdat)
+data("UnempDur", package = "Ecdat")
+```
+
+```{r}
+cens_employ_ft <- table(UnempDur$censor1)
+cens_employ_ft
+barplot(cens_employ_ft)
+sobj <- Surv(UnempDur$spell, UnempDur$censor1)
+sobj[1:10]
+```
+
+# Kaplan-Meier estimate
+
+```{r}
+time <- c(5, 6, 2, 4, 4)
+event <- c(1, 0, 0, 1, 1)
+km <- survfit(Surv(time, event) ~ 1)
+km
+str(km)
+data.frame(
+  time = km$time,
+  n.risk = km$n.risk,
+  n.event = km$n.event,
+  n.censor = km$n.censor,
+  surv = km$surv
+)
+```
+# Understanding and visualizing Kaplan-Meier curves
+
+```{r, warning=FALSE, message=FALSE}
+library(survminer)
+data <- data.frame(
+  time <- c(5, 6, 2, 4, 4),
+  event <- c(1, 0, 0, 1, 1)
+)
+km <- survfit(Surv(time, event) ~ 1, data = data)
+ggsurvplot(
+  fit = km,
+  palette = "blue",
+  surv.median.line = "hv",
+  risk.table = T,
+  cumevents = T,
+  cumcensor = T,
+  tables.height = 0.16,
+  data = data
+)
+```
+
+
+```{r}
+dancedat <- data.frame(
+  name = c("Chris", "Martin", "Conny", "Desi", "Reni", "Phil", 
+    "Flo", "Andrea", "Isaac", "Dayra", "Caspar"),
+  time = c(20, 2, 14, 22, 3, 7, 4, 15, 25, 17, 12),
+  obs_end = c(1, 1, 0, 1, 1, 1, 1, 1, 0, 0, 0))
+
+# Estimate the survivor function pretending that all censored observations are actual observations.
+
+km_wrong <- survfit(Surv(time) ~ 1, data = dancedat)
+
+# Estimate the survivor function from this dataset via kaplan-meier.
+
+km <- survfit(Surv(time, obs_end) ~ 1, data = dancedat)
+
+# Plot the two and compare
+
+ggsurvplot_combine(
+  list(correct = km, wrong = km_wrong)
+)
+
+```
+
+```{r}
+km <- survfit(Surv(time, cens) ~ 1, data = GBSG2)
+ggsurvplot(km)
+ggsurvplot(
+  fit = km,
+  risk.table = T
+)
+ggsurvplot(
+  fit = km,
+  risk.table = T,
+  surv.median.line = "hv"
+)
+```
+
+# Weibull model
+
+```{r}
+wb <- survreg(Surv(time, cens) ~ 1, data = GBSG2)
+predict(wb, type = "quantile", p = 1 - 0.5, newdata = data.frame(1))
+predict(wb, type = "quantile", p = 1 - 0.70, newdata = data.frame(1))
+surv <- seq(0.99, 0.01, by = -0.01)
+t <- predict(
+  wb, 
+  type = "quantile", 
+  p = 1 - surv,
+  newdata = data.frame(1)
+)
+surv_wb <- data.frame(
+  time = t,
+  surv = surv
+)
+head(surv_wb)
+summary(wb)
+```
+
+## Visualizing the results of a Weibull model
+
+```{r, error=TRUE}
+wb <- survreg(Surv(time, cens) ~ 1, data = GBSG2)
+surv <- seq(.99, .01, by = -.01)
+t <- predict(
+  wb, 
+  type = "quantile", 
+  p = 1 - surv,
+  newdata = data.frame(1)
+)
+surv_wb <- data.frame(
+  time = t,
+  surv = surv,
+  upper = NA, 
+  lower = NA, 
+  std.err = NA
+)
+
+ggsurvplot_df(
+  fit = surv_wb,
+  surv.geom = geom_line,
+  legend.title = NULL,
+  conf.int = FALSE
+)
+```
+
+### Alternative approach
+
+```{r, warning=FALSE, message=FALSE}
+library(tidyverse)
+ggplot(data = surv_wb) +
+  geom_line(
+    mapping = aes(x = time, y = surv),
+    col = "blue", 
+    size = 1
+  )
+```
+
+## Comparing kaplan-Meier estimate with Weibull distribution 
+
+```{r}
+km <- survfit(Surv(time, cens) ~ 1, data = GBSG2)
+surv_km <- data.frame(
+  time = km$time,
+  surv_prob = km$surv
+)
+
+# Construction of weibull survival probabilty table
+
+wb <- survreg(Surv(time, cens) ~ 1, data = GBSG2) 
+
+#Ssurvreg use log(T) transformation 
+
+# location parameter u = log(a), scale parameter b  = 1/B
+
+# parameter for Weibull: a = exp(u), B = 1/b
+
+intercept <-  coef(wb)[1]
+scale <- wb$scale
+
+a <- exp(intercept)
+B <- 1/scale
+
+# Survival function for Weibull : S(t) = exp(-(t/a)^B)
+
+surv_wb <- data.frame(
+  time = km$time,
+  surv_prob = exp(-(km$time/a)^B)
+)
+
+ggplot() +
+  geom_step(
+    data = surv_km,
+    mapping = aes(x = time, y = surv_prob),
+    col = "red", 
+    size = 1
+  ) +
+  geom_line(
+    data = surv_wb,
+    mapping = aes(x = time, y = surv_prob),
+    col = "blue",
+    size = 1
+  )
+```
+
+## Quantile-Quantile (Q-Q) plot
+
+```{r}
+observed_times <- sort(GBSG2$time[GBSG2$cens == 1])
+n <- length(observed_times)
+probs <- ppoints(n) # p = (j-0.5)/n
+theoretical_quantiles <- qweibull(probs, shape = B, scale = a)
+plot(
+  x = theoretical_quantiles,
+  y = observed_times,
+  main = "Weibull Q-Q Plot",
+  xlab = "Theoretical Weibull Quantiles",
+  ylab = "Observed Event Times",
+  pch = 19,
+  col = "blue"
+)
+# If the distribution is a good fit, points should lie on this line
+abline(0, 1, col = "red", lwd = 2)
+```
+
+
+# Why use the Weibull model
+
+```{r}
+data <- read.csv("dat.csv")
+str(data)
+wbmod <- survreg(Surv(time, status) ~ sex, data = data)
+
+coef(wbmod)
+```
+
+```{r}
+wbmod <- survreg(Surv(time, cens) ~ horTh, data = GBSG2)
+coef(wbmod)
+surv <- seq(0.99, 0.01, by = -0.01)
+t_yes <- predict(
+  wbmod,
+  type = "quantile",
+  p = 1 - surv,
+  newdata = data.frame(horTh = "yes")
+)
+str(t_yes)
+```
+
+## Visualising Weibull models
+
+```{r}
+wbmod <- survreg(Surv(time, cens) ~ horTh + tsize, data = GBSG2)
+
+# Imaginary patients
+
+newdat <- expand.grid(
+  horTh = levels(GBSG2$horTh),
+  tsize = quantile(GBSG2$tsize, probs = c(0.25, 0.50, 0.75))
+)
+newdat
+
+# Compute survival curves
+
+surv <- seq(0.99, 0.01, by = -0.01)
+t <- predict(
+  object = wbmod,
+  type = "quantile",
+  p = 1 - surv,
+  newdata = newdat
+)
+dim(t)
+
+str(t)
+
+surv_wbmod_wide <- cbind(newdat, t)
+
+library(reshape2)
+surv_wbmod <- melt(
+  data = surv_wbmod_wide,
+  id.vars = c("horTh", "tsize"),
+  variable.name = "surv_id",
+  value.name = "time"
+)
+
+surv_wbmod$surv <- surv[as.numeric(surv_wbmod$surv_id)]
+
+surv_wbmod[, c("upper", "lower", "std.err", "strata")] <- NA
+str(surv_wbmod)
+
+ggsurvplot_df(
+  fit = surv_wbmod,
+  surv.geom = geom_line,
+  linetype = "horTh",
+  color = "tsize", 
+  legend.title = NULL
+)
+
+```
+
+# Other distributions than Weibull
+
+```{r}
+# Weibull model
+
+wbmod <- survreg(Surv(time, cens) ~ horTh, data = GBSG2)
+
+# Log-normal model
+
+lnmod <- survreg(Surv(time, cens) ~ horTh , data = GBSG2, dist = "lognormal")
+
+# Newdata
+
+newdat <- data.frame(
+  horTh = levels(GBSG2$horTh)
+)
+
+surv <- seq(.99, .01, by = -.01)
+
+# Survival curve from Weibull model and log-normal model
+
+wbt <- predict(
+  object = wbmod,
+  type = "quantile",
+  p = 1 - surv,
+  newdata = newdat
+)
+
+lnt <- predict(
+  object = lnmod,
+  type = "quantile",
+  p = 1 - surv,
+  newdata = newdat
+)
+
+nd <- expand.grid(
+  horTh = levels(GBSG2$horTh),
+  dist = c("weibull", "lognormal")
+)
+
+surv_wide <- cbind(nd, rbind(wbt, lnt))
+surv_long <- melt(
+  data = surv_wide,
+  id.vars = c("horTh", "dist"),
+  variable.name = "surv_id",
+  value.name = "time"
+)
+surv_long$surv <- surv[as.numeric(surv_long$surv_id)]
+surv_long[, c("upper", "lower", "std.err", "strata")] <- NA
+
+ggsurvplot_df(
+  fit = surv_long,
+  surv.geom = geom_line,
+  linetype = "horTh",
+  color = "dist",
+  legend.title = NULL
+)
+```
+
+# The Cox Model
+
+```{r}
+library(survival)
+dat <- read.csv("lung_cancer_patient.csv")
+dat$X <- NULL
+
+cxmod <- coxph(Surv(time, status) ~ performance, data = dat)
+
+coef(cxmod)
+
+```
+
+## Visualizing the Cox model
+
+```{r}
+cxmod <- coxph(Surv(time, cens) ~ horTh + tsize, data = GBSG2)
+
+newdat <- expand.grid(
+  horTh = levels(GBSG2$horTh),
+  tsize = quantile(GBSG2$tsize, probs = c(0.25, 0.50, 0.75))
+)
+rownames(newdat) <- letters[1:6]
+newdat
+
+cxsf <- survfit(cxmod, data = GBSG2, newdata = newdat, conf.type = "none")
+head(cxsf$surv)
+head(cxsf$time)
+
+surv_cxmod0 <- surv_summary(cxsf)
+head(surv_cxmod0)
+
+
+# Get a character vector of patient letters (patient IDs)
+
+pid <- as.character(surv_cxmod0$strata)
+
+# Multiple of the rows in newdat so that it fits with surv_cxmod0
+
+m_newdat <- newdat[pid, ]
+
+surv_cxmod <- cbind(surv_cxmod0, m_newdat)
+head(surv_cxmod)
+
+ggsurvplot_df(
+  fit = surv_cxmod,
+  linetype = "horTh",
+  color = "tsize",
+  legend.title = NULL,
+  censor = FALSE
+)
+
+```
+
+```{r}
+cxmod <- coxph(Surv(time, status) ~ performance, data = dat)
+
+new_dat <- data.frame(
+  performance = c(60, 70, 80, 90)
+)
+cxsf <- survfit(cxmod, data = dat, newdata = new_dat, conf.type = "none")
+surv_cxmod0 <- surv_summary(cxsf)
+pid <- as.character(surv_cxmod0$strata)
+m_newdat <- new_dat[pid, ,drop = FALSE]
+surv_cxmod <- cbind(surv_cxmod0, m_newdat)
+ggsurvplot_df(
+  fit = surv_cxmod,
+  color = "performance",
+  legend.title = NULL,
+  censor = FALSE
+)
+```
+
+```{r}
+km <- survfit(Surv(time, status) ~ 1, data = dat)
+
+cxmod <- coxph(Surv(time, status) ~ performance, data = dat)
+
+new_dat <- data.frame(
+  performance = c(60, 70, 80, 90)
+)
+
+cxsf <- survfit(cxmod, data = dat, newdata = new_dat, conf.type = "none")
+
+ggsurvplot(km, conf.int = FALSE)
+
+
+ggsurvplot(cxsf, censor = FALSE, conf.int = FALSE)
+
+```
+
+
